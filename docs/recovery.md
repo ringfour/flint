@@ -1,0 +1,5 @@
+# Recovery
+
+To update, pull a qualified revision and run ./install.sh again. No background updater. To restore one previous installation run `flint stop` then `./uninstall.sh` and review the prompt. It removes the active registration and links, restores saved configuration and previous links, and restarts the previous runtime if previously active. Without a predecessor the home, disk and Docker context remain. Backups and build logs are retained. Remove only reviewed inactive build directories after checking active.json and its rollback chain.
+
+If smoke fails, the installer attempts a graceful stop and same-format restoration. If pending.json remains under ~/.local/share/flint, keep the VM stopped. Inspect its folder, previous/bin, previous/share/lighter, saved config.json, live disk identity and original executable before recovery. If a Homebrew update removed the original keg, restore the exact matched pair first. Do not copy an old config over an upgraded disk, start two VMs, or delete ~/.lighter. Escalate a format mismatch to the Lighter migration procedure.
