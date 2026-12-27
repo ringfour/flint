@@ -1,0 +1,38 @@
+diff --git a/crates/lighter-vmm/build.rs b/crates/lighter-vmm/build.rs
+index f59a6ba..8a39e39 100644
+--- a/crates/lighter-vmm/build.rs
++++ b/crates/lighter-vmm/build.rs
+@@ -1,7 +1,7 @@
+ //! Links the GPU renderer when its libraries are present.
+ //!
+ //! `LIGHTER_GPU_LIBS` names a directory holding `libvirglrenderer.a`,
+-//! `libvirgl.a`, `libmesa.a` and `libMoltenVK.a` (built by `host/gpu/build.sh`
++//! `libvirgl.a`, `libmesa.a` and `libFlintICD.a` (built by `host/gpu/build.sh`
+ //! into `host/out`, the default). Without them the crate still builds, with
+ //! the renderer stubbed out and the GPU device refusing every context.
+ use std::path::PathBuf;
+@@ -18,13 +18,13 @@ fn main() {
+         "libvirglrenderer.a",
+         "libvirgl.a",
+         "libmesa.a",
+-        "libMoltenVK.a",
++        "libFlintICD.a",
+     ]
+     .iter()
+     .all(|lib| dir.join(lib).exists());
+     if cfg!(target_os = "macos") && all {
+         println!("cargo:rustc-link-search=native={}", dir.display());
+-        // MoltenVK uses `@available`, which clang lowers to a compiler-rt
++        // FlintICD uses `@available`, which clang lowers to a compiler-rt
+         // builtin rustc does not link on its own.
+         if let Ok(out) = std::process::Command::new("cc")
+             .arg("-print-resource-dir")
+@@ -33,7 +33,7 @@ fn main() {
+             let res = String::from_utf8_lossy(&out.stdout).trim().to_string();
+             println!("cargo:rustc-link-search=native={res}/lib/darwin");
+         }
+-        for lib in ["virglrenderer", "virgl", "mesa", "MoltenVK", "clang_rt.osx"] {
++        for lib in ["virglrenderer", "virgl", "mesa", "FlintICD", "clang_rt.osx"] {
+             println!("cargo:rustc-link-lib=static={lib}");
+         }
+         for f in [

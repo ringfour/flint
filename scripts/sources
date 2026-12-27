@@ -1,0 +1,37 @@
+#!/bin/bash
+set -euo pipefail
+source "$ROOT/versions.env"
+cd "$BUILD"
+mkdir -p "$CACHE" assets
+download(){
+ local url=$1 file=$CACHE/$2 hash=$3
+ if [[ ! -f $file ]]; then
+   curl --proto '=https' --proto-redir '=https' -fLsS --retry 3 "$url" -o "$file.part"
+   echo "$hash  $file.part"|shasum -a256 -c -
+   mv "$file.part" "$file"
+ fi
+ echo "$hash  $file"|shasum -a256 -c -
+}
+checkout(){
+ git init -q "$1"
+ git -C "$1" fetch --no-tags --depth=1 "$2" "$3"
+ git -C "$1" checkout --detach FETCH_HEAD
+ test "$(git -C "$1" rev-parse HEAD)" = "$3"
+}
+apply(){
+ git -C "$1" apply --check "$2"
+ git -C "$1" apply "$2"
+}
+download "https://archive.mesa3d.org/mesa-$MESA_VERSION.tar.xz" mesa-$MESA_VERSION.tar.xz "$MESA_SHA"
+download "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KERNEL_VERSION.tar.xz" linux-$KERNEL_VERSION.tar.xz "$KERNEL_SHA"
+download "https://github.com/fieldwork-ai/lighter/releases/download/v$LIGHTER_VERSION/lighter-$LIGHTER_VERSION-arm64.tar.gz" "lighter-$LIGHTER_VERSION.tar.gz" "$LIGHTER_SHA"
+tar xzf "$CACHE/lighter-$LIGHTER_VERSION.tar.gz" -C assets --strip-components=3 "lighter-$LIGHTER_VERSION/share/lighter/rootfs.ext4" "lighter-$LIGHTER_VERSION/share/lighter/kernel.version"
+echo "$ROOTFS_SHA  assets/rootfs.ext4"|shasum -a256 -c -
+test "$(cat assets/kernel.version)" = "$KERNEL_VERSION"
+tar xf "$CACHE/mesa-$MESA_VERSION.tar.xz"
+checkout lighter https://github.com/fieldwork-ai/lighter.git "$LIGHTER_REV"
+checkout virgl https://gitlab.freedesktop.org/virgl/virglrenderer.git "$VIRGL_REV"
+checkout virgl/subprojects/venus-protocol-1.1.3 https://gitlab.freedesktop.org/virgl/venus-protocol.git "$VENUS_REV"
+for p in "$ROOT"/patches/lighter/*.patch; do apply lighter "$p";done
+for p in "$BUILD"/lighter/host/gpu/patches/*.patch "$ROOT"/patches/virglrenderer/*.patch;do apply virgl "$p";done
+for p in "$ROOT"/patches/mesa/*.patch;do apply mesa-$MESA_VERSION "$p";done

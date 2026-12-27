@@ -1,0 +1,188 @@
+diff --git a/src/venus/vkr_device.c b/src/venus/vkr_device.c
+index 603f45b8..df1693f0 100644
+--- a/src/venus/vkr_device.c
++++ b/src/venus/vkr_device.c
+@@ -131,7 +131,7 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
+    /* append extensions for our own use */
+    const char **exts = NULL;
+    uint32_t ext_count = args->pCreateInfo->enabledExtensionCount;
+-   ext_count += physical_dev->EXT_external_memory_metal;
++   ext_count += physical_dev->EXT_external_memory_host;
+    ext_count += physical_dev->EXT_metal_objects;
+    ext_count += physical_dev->KHR_portability_subset;
+    ext_count += physical_dev->KHR_external_memory_fd;
+@@ -148,8 +148,8 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
+       for (uint32_t i = 0; i < args->pCreateInfo->enabledExtensionCount; i++)
+          exts[ext_count++] = args->pCreateInfo->ppEnabledExtensionNames[i];
+ 
+-      if (physical_dev->EXT_external_memory_metal)
+-         exts[ext_count++] = "VK_EXT_external_memory_metal";
++      if (physical_dev->EXT_external_memory_host)
++         exts[ext_count++] = "VK_EXT_external_memory_host";
+       if (physical_dev->EXT_metal_objects)
+          exts[ext_count++] = "VK_EXT_metal_objects";
+       if (physical_dev->KHR_portability_subset)
+@@ -188,10 +188,6 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
+                               args->pCreateInfo->ppEnabledExtensionNames,
+                               args->pCreateInfo->enabledExtensionCount);
+ 
+-   if (physical_dev->EXT_external_memory_metal)
+-      dev->mtl_device =
+-         vkr_metal_get_device(dev->base.handle.device, vk->GetDeviceProcAddr);
+-
+    free(exts);
+ 
+    args->ret = vkr_device_create_queues(ctx, dev, args->pCreateInfo->queueCreateInfoCount,
+diff --git a/src/venus/vkr_device_memory.c b/src/venus/vkr_device_memory.c
+index 1abc23a8..4b6695e1 100644
+--- a/src/venus/vkr_device_memory.c
++++ b/src/venus/vkr_device_memory.c
+@@ -299,7 +299,7 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+    void *gbm_bo = NULL;
+    struct vkr_mtl_shm *mtl_shm = NULL;
+    VkExportMemoryAllocateInfo local_export_info;
+-   VkImportMemoryMetalHandleInfoEXT local_metal_import;
++   VkImportMemoryHostPointerInfoEXT local_metal_import;
+ 
+    if ((property_flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && !res_info) {
+       /* An implementation can support dma_buf import along with opaque fd export/import.
+@@ -349,19 +349,23 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+                   align(alloc_info->allocationSize, getpagesize());
+             }
+          }
+-      } else if (physical_dev->EXT_external_memory_metal) {
+-         /* Allocate shm and wrap as a MTLBuffer for import. */
+-         mtl_shm = vkr_mtl_shm_alloc(dev->mtl_device, alloc_info->allocationSize);
++      } else if (physical_dev->EXT_external_memory_host) {
++         /* Shared buffers only. Decline unsupported external handles. */
++         if (might_export) {
++            args->ret = VK_ERROR_INVALID_EXTERNAL_HANDLE;
++            return;
++         }
++         mtl_shm = vkr_mtl_shm_alloc(NULL, alloc_info->allocationSize);
+          if (!mtl_shm) {
+             args->ret = VK_ERROR_OUT_OF_HOST_MEMORY;
+             return;
+          }
+ 
+-         local_metal_import = (VkImportMemoryMetalHandleInfoEXT){
+-            .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_METAL_HANDLE_INFO_EXT,
++         local_metal_import = (VkImportMemoryHostPointerInfoEXT){
++            .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT,
+             .pNext = alloc_info->pNext,
+-            .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLBUFFER_BIT_EXT,
+-            .handle = mtl_shm->mtl_buffer,
++            .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
++            .pHostPointer = mtl_shm->shm_ptr,
+          };
+          alloc_info->pNext = &local_metal_import;
+          alloc_info->allocationSize = mtl_shm->shm_size;
+diff --git a/src/venus/vkr_metal_helpers.m b/src/venus/vkr_metal_helpers.m
+index f0373ed1..ce43b2b6 100644
+--- a/src/venus/vkr_metal_helpers.m
++++ b/src/venus/vkr_metal_helpers.m
+@@ -39,7 +39,8 @@
+ struct vkr_mtl_shm *
+ vkr_mtl_shm_alloc(void *mtl_device, uint64_t size)
+ {
+-   if (!mtl_device)
++   (void)mtl_device;
++   if (!size || size > SIZE_MAX - getpagesize())
+       return NULL;
+ 
+    const size_t page_size = getpagesize();
+@@ -56,20 +57,9 @@
+       return NULL;
+    }
+ 
+-   id<MTLDevice> device = (id<MTLDevice>)mtl_device;
+-   id<MTLBuffer> buffer = [device newBufferWithBytesNoCopy:shm_ptr
+-                                                    length:aligned_size
+-                                                   options:MTLResourceStorageModeShared
+-                                               deallocator:nil];
+-   if (!buffer) {
+-      munmap(shm_ptr, aligned_size);
+-      close(shm_fd);
+-      return NULL;
+-   }
+-
+    struct vkr_mtl_shm *shm = calloc(1, sizeof(*shm));
+    if (!shm) {
+-      CFRelease(buffer);
++
+       munmap(shm_ptr, aligned_size);
+       close(shm_fd);
+       return NULL;
+@@ -78,7 +68,7 @@
+    shm->shm_fd = shm_fd;
+    shm->shm_ptr = shm_ptr;
+    shm->shm_size = aligned_size;
+-   shm->mtl_buffer = (void *)buffer;
++
+    return shm;
+ }
+ 
+diff --git a/src/venus/vkr_physical_device.c b/src/venus/vkr_physical_device.c
+index bc387548..98a9f026 100644
+--- a/src/venus/vkr_physical_device.c
++++ b/src/venus/vkr_physical_device.c
+@@ -282,8 +282,8 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
+          physical_dev->EXT_external_memory_dma_buf = true;
+       else if (!strcmp(props->extensionName, "VK_KHR_external_fence_fd"))
+          physical_dev->KHR_external_fence_fd = true;
+-      else if (!strcmp(props->extensionName, "VK_EXT_external_memory_metal"))
+-         physical_dev->EXT_external_memory_metal = true;
++      else if (!strcmp(props->extensionName, "VK_EXT_external_memory_host"))
++         physical_dev->EXT_external_memory_host = true;
+       else if (!strcmp(props->extensionName, "VK_EXT_metal_objects"))
+          physical_dev->EXT_metal_objects = true;
+       else if (!strcmp(props->extensionName, "VK_KHR_portability_subset"))
+@@ -311,35 +311,6 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
+          physical_dev->KHR_external_fence_fd = false;
+    }
+ 
+-   /* On macOS, VK_KHR_external_memory_fd is emulated via Metal shared memory.
+-    * MoltenVK doesn't natively support it, but virglrenderer implements
+-    * fd-based memory export using Metal buffers backed by POSIX SHM.
+-    *
+-    * Inject it into the advertised list so the guest Venus driver accepts
+-    * the physical device (it's a hard requirement in vn_physical_device.c).
+-    * The guest never enables it in vkCreateDevice — Mesa's Venus driver
+-    * uses the advertised flag for capability detection only.
+-    *
+-    * Do NOT mark physical_dev->KHR_external_memory_fd = true here — that
+-    * flag tracks native MoltenVK support and gates the host-side
+-    * vkCreateDevice extension list (MoltenVK rejects it with -7).
+-    *
+-    * TODO: Remove after mesa!40478 has had sufficient distro uptake.
+-    */
+-   if (physical_dev->EXT_external_memory_metal && !physical_dev->KHR_external_memory_fd) {
+-      VkExtensionProperties *new_exts =
+-         realloc(exts, sizeof(*exts) * (advertised_count + 1));
+-      if (new_exts) {
+-         exts = new_exts;
+-         strcpy(new_exts[advertised_count].extensionName,
+-                VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
+-         new_exts[advertised_count].specVersion = 0;
+-         advertised_count++;
+-      } else {
+-         vkr_log("failed to inject VK_KHR_external_memory_fd");
+-      }
+-   }
+-
+    physical_dev->extensions = realloc(exts, sizeof(*exts) * advertised_count);
+    physical_dev->extension_count = advertised_count;
+ }
+diff --git a/src/venus/vkr_physical_device.h b/src/venus/vkr_physical_device.h
+index 371899b3..fa7b9eeb 100644
+--- a/src/venus/vkr_physical_device.h
++++ b/src/venus/vkr_physical_device.h
+@@ -28,7 +28,7 @@ struct vkr_physical_device {
+    bool KHR_external_fence_fd;
+    bool KHR_external_semaphore_fd;
+ 
+-   bool EXT_external_memory_metal;
++   bool EXT_external_memory_host;
+    bool EXT_metal_objects;
+ 
+    VkPhysicalDeviceMemoryProperties memory_properties;

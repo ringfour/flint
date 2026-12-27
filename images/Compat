@@ -1,0 +1,8 @@
+ARG BASE
+ARG PACKAGE=flint-package
+FROM ${PACKAGE} AS package
+FROM ${BASE}
+RUN --mount=type=bind,from=package,source=/,target=/pkg \
+    (dpkg -i /pkg/flint-mesa.deb || (apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends -f install && rm -rf /var/lib/apt/lists/*)) && \
+    dpkg -s flint-mesa | grep -q 'Status: install ok installed' && apt-get check && \
+    for lib in /opt/flint/lib/libvulkan_virtio.so /opt/flint/lib/libGLX_mesa.so.0 /opt/flint/lib/libEGL_mesa.so.0; do ! ldd "$lib" | grep 'not found' || exit 1; done

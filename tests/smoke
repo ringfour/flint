@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+export PROBE_IMAGE=${PROBE_IMAGE:-flint-smoke:45}
+d(){ docker -H "unix://${LIGHTER_HOME:-$HOME/.lighter}/docker.sock" "$@"; }
+v=$(d volume create)
+trap 'd volume rm "$v"' EXIT
+d run --rm -v "$v:/vol" "$PROBE_IMAGE" sh -ec 'ip route show default | grep default; getent hosts host.docker.internal; echo ok >/vol/test; uname -r | grep -Fx 6.18.52-lighter'
+d run --rm -v "$v:/vol:ro" "$PROBE_IMAGE" grep -Fx ok /vol/test
+d run --network none --rm --cap-add NET_ADMIN -i "$PROBE_IMAGE" sh -s <can.sh
+d run --rm -i --device lighter.sh/gpu=all -e VK_DRIVER_FILES=/usr/share/vulkan/icd.d/virtio_icd.aarch64.json -e GALLIUM_DRIVER=zink -e EGL_PLATFORM=surfaceless "$PROBE_IMAGE" sh -ec 'gcc -x c - -lGL -lEGL -o /tmp/g; /tmp/g 4' <gl-level.c
+for mode in x11-stock x11-mitshm;do
+ log=$(mktemp)
+ FLINT_DISPLAY=$mode flint probe |tee "$log"
+ grep -q 'Virtio-GPU Venus (Apple' "$log"
+ if [[ $mode == x11-mitshm ]];then grep -Eq "'shm': [1-9]" "$log";fi
+ rm "$log"
+ test ! -e "$HOME/.flint-display/stop"
+done

@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd /tests
+case "$1" in
+ gl) gcc -O2 tri-gl.c -lglfw -lGL -o /tmp/tri;;
+ vk) glslangValidator -V triangle.vert -o /tmp/vert.spv
+     glslangValidator -V cube.frag -o /tmp/frag.spv
+     gcc -O2 tri-vk.c -lvulkan -lglfw -o /tmp/tri;;
+ *) exit 2;;
+esac
+shift
+exec /tmp/tri "$@"

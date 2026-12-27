@@ -1,0 +1,11 @@
+--- a/src/kosmickrisp/vulkan/kk_sync.c
++++ b/src/kosmickrisp/vulkan/kk_sync.c
+@@ -19,6 +19,8 @@
+ 
+    struct kk_device *dev = container_of(device, struct kk_device, vk);
+    timeline->mtl_handle = mtl_new_shared_event(dev->mtl_handle);
++   if (!timeline->mtl_handle)
++      return VK_ERROR_INITIALIZATION_FAILED;
+    mtl_shared_event_set_signaled_value(timeline->mtl_handle, initial_value);
+ 
+    return VK_SUCCESS;

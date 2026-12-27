@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Foreground, per-user XQuartz bridge. Run flint start COMMAND ... or flint probe."""
+import contextlib, hmac, os, re, select, signal, socket, struct, subprocess as sp
+import sys, tempfile, threading
+from pathlib import Path
+
+mode=os.getenv("FLINT_DISPLAY","x11-stock")
+if mode not in ("x11-stock","x11-mitshm"): sys.exit("Unavailable display transport: "+mode)
+state = Path.home()/'.flint-display'
+control = str(state/'stop')
+endpoint = 'unix://'+str(Path(os.getenv('LIGHTER_HOME',Path.home()/'.lighter'))/'docker.sock')
+docker = ['docker','-H',endpoint,'run','--rm']
+image = os.getenv('PROBE_IMAGE','flint-smoke:45')
+tools = Path('/opt/X11/bin')
+protocol = b'MIT-MAGIC-COOKIE-1'
+
+def receive(s, size):
+    data = b''
+    while len(data)<size:
+        chunk = s.recv(size-len(data))
+        if not chunk:
+            raise ConnectionError
+        data += chunk
+    return data
+
+def relay(client, path, key):
+    # Reject unauthenticated clients before XQuartz can apply local trust.
+    with client, socket.socket(socket.AF_UNIX) as server:
+        try:
+            client.settimeout(5)
+            header = receive(client,12)
+            if header[:1] not in (b'l',b'B'):
+                return
+            sizes = struct.unpack_from('<HH' if header[0]==108 else '>HH',header,6)
+            if sizes != (len(protocol),16):
+                return
+            auth = receive(client,36)
+            if auth[:18]!=protocol or not hmac.compare_digest(auth[20:],key[0]):
+                return
+            server.connect(path)
+            server.sendall(header+auth[:20]+key[1])
+            client.settimeout(None)
+            if mode=="x11-mitshm" and header[0]==108:
+                from display.proxy import run
+                try:
+                    with contextlib.ExitStack() as stack:
+                        run(client,server,stack)
+                except EOFError:
+                    pass
+                return
+            trace=os.getenv("FLINT_TRACE_ERRORS") and header[0]==108
+            skip=0
+            packet=bytearray()
+            setup=True
+            while True:
+                for src in select.select([client,server],[],[])[0]:
+                    buf = src.recv(131072)
+                    if not buf:
+                        return
+                    (client if src is server else server).sendall(buf)
+                    if trace and src is server:
+                        while buf:
+                            if skip:
+                                n=min(skip,len(buf))
+                                skip-=n
+                                buf=buf[n:]
+                                continue
+                            size=8 if setup else 32
+                            n=min(size-len(packet),len(buf))
+                            packet.extend(buf[:n])
+                            buf=buf[n:]
+                            if len(packet)<size: break
+                            if setup:
+                                skip=4*struct.unpack_from('<H',packet,6)[0]
+                                setup=False
+                            elif packet[0]==0:
+                                print("XError code major minor",packet[1],packet[10],struct.unpack_from('<H',packet,8)[0],flush=True)
+                            elif packet[0]&127 in (1,35):
+                                skip=4*struct.unpack_from('<I',packet,4)[0]
+                            packet.clear()
+        except OSError:
+            return
+
+def display():
+    if not (tools/'xdpyinfo').exists():
+        sys.exit('Install XQuartz first')
+    # Connecting to launchd starts the server even in a shell without LaunchServices.
+    candidates = [os.getenv('DISPLAY',''), sp.run(['launchctl','getenv','DISPLAY'],
+                  capture_output=True,text=True).stdout.strip()]
+    sockets = [p for p in Path('/var/run').glob('com.apple.launchd.*/org.xquartz:*')
+               if p.is_socket() and p.stat().st_uid == os.getuid()]
+    candidates.extend(map(str,sorted(sockets,key=lambda p:p.stat().st_mtime,reverse=True)))
+    for d in dict.fromkeys(candidates):
+        m=re.fullmatch(r'(/.+:(\d+))(?:\.(\d+))?',d)
+        if not m or not Path(m[1]).is_socket():
+            continue
+        try:
+            if not sp.call([tools/'xdpyinfo','-display',d],stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=25):
+                return m[1],m[2],m[3] or '0'
+        except sp.TimeoutExpired:
+            continue
+    sys.exit('No accessible XQuartz launchd DISPLAY. Log in again after installation.')
+
+def cookie(path,num):
+    for name in (path,':'+num):
+        data=sp.check_output([tools/'xauth','list',name])
+        keys={bytes.fromhex(f[2].decode()) for row in data.splitlines()
+              if len(f:=row.split())==3 and f[1]==protocol and re.search(rb':'+num.encode()+rb'$',f[0])}
+        if len(keys)==1 and len(next(iter(keys)))==16:
+            return next(iter(keys))
+    sys.exit('No unique active MIT cookie')
+
+def serve(listener,path,key):
+    while True:
+        try:
+            client,_=listener.accept()
+        except OSError:
+            return
+        threading.Thread(target=relay,args=(client,path,key),daemon=True).start()
+
+def probe(env):
+    base=docker+['-e','DISPLAY='+env['X11_DISPLAY'],'-e','XAUTHORITY=/run/xquartz.auth']
+    auth=['--mount','type=bind,src='+env['X11_AUTH_FILE']+',dst=/run/xquartz.auth,readonly']
+    base+=['--device','lighter.sh/gpu=all','-e','VK_DRIVER_FILES=/usr/share/vulkan/icd.d/virtio_icd.aarch64.json','-e','MESA_LOADER_DRIVER_OVERRIDE=zink','-e','LIBGL_KOPPER_DRI2=true','-e','MESA_VK_WSI_DEBUG=sw,noshm']
+    report=sp.check_output(base+auth+[image,'timeout','30','glxinfo','-B'],text=True)
+    print(report,flush=True)
+    if not re.search('OpenGL renderer string: .*zink.*Apple',report,re.I) or re.search('llvmpipe|lavapipe|softpipe',report,re.I):
+        sys.exit('Unexpected renderer')
+    port=6000+int(env["X11_DISPLAY"].split(":")[1].split(".")[0])
+    with socket.create_connection(("127.0.0.1",port),5) as bad:
+        bad.sendall(struct.pack("<BB5H",108,0,11,0,18,16,0)+protocol+b"\0"*18)
+        if bad.recv(1): sys.exit("Invalid cookie accepted")
+        print("PASS invalid cookie rejected",flush=True)
+    sp.run(base+auth+[image,'timeout','30','vkcube','--c','30'],check=True)
+
+def main():
+    os.umask(0o077)
+    if sys.argv[1:2]==['stop']:
+        with socket.socket(socket.AF_UNIX) as sock:
+            try:
+                sock.connect(control)
+                sock.recv(1)
+            except FileNotFoundError:
+                pass
+            except ConnectionRefusedError:
+                Path(control).unlink(missing_ok=True)
+        return
+    if sys.argv[1:2] not in (['start'],['probe']):
+        sys.exit('usage: flint start [command ...] | probe | stop')
+    state.mkdir(mode=0o700,exist_ok=True)
+    if state.is_symlink() or state.stat().st_uid!=os.getuid() or state.stat().st_mode & 0o077:
+        sys.exit('Unsafe state directory')
+    path,num,screen=display()
+    key=os.urandom(16),cookie(path,num)
+    ip=sp.check_output(docker+[image,'getent','ahostsv4','host.docker.internal']).split()[0].decode()
+    with contextlib.ExitStack() as stack:
+        ctl=stack.enter_context(socket.socket(socket.AF_UNIX))
+        try:
+            ctl.bind(control)
+        except OSError:
+            sys.exit('X11 relay already active or stale control socket. Run ./flint stop first.')
+        stack.callback(os.unlink,control)
+        ctl.listen()
+        listener=stack.enter_context(socket.socket())
+        for n in range(10,110):
+            try:
+                listener.bind(('127.0.0.1',6000+n))
+                break
+            except OSError:
+                continue
+        else:
+            sys.exit('No free relay port')
+        listener.listen()
+        auth=Path(stack.enter_context(tempfile.TemporaryDirectory(dir=state)))/'auth'
+        fields=[socket.inet_aton(ip),str(n).encode(),protocol,key[0]]
+        auth.write_bytes(b'\0\0'+b''.join(struct.pack('>H',len(x))+x for x in fields))
+        env=dict(os.environ,X11_DISPLAY=f'host.docker.internal:{n}.{screen}',X11_AUTH_FILE=str(auth))
+        threading.Thread(target=serve,args=(listener,path,key),daemon=True).start()
+        print('Relay ready',env['X11_DISPLAY'],mode,flush=True)
+        if sys.argv[1]=='probe':
+            probe(env)
+            return
+        child=sp.Popen(sys.argv[2:],env=env,start_new_session=True) if sys.argv[2:] else None
+        try:
+            while not child or child.poll() is None:
+                if select.select([ctl],[],[],.2)[0]:
+                    stack.enter_context(ctl.accept()[0])
+                    return
+            sys.exit(child.returncode)
+        finally:
+            if child and child.poll() is None:
+                os.killpg(child.pid,signal.SIGTERM)
+                try:
+                    child.wait(12)
+                except sp.TimeoutExpired:
+                    os.killpg(child.pid,signal.SIGKILL)
+                    child.wait()
+
+if __name__=='__main__':
+    signal.signal(signal.SIGTERM,lambda *_:sys.exit(143))
+    signal.signal(signal.SIGHUP,lambda *_:sys.exit(129))
+    main()

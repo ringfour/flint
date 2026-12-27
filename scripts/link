@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+b=$BUILD
+out=$b/lib
+cd "$b/kk"
+inputs=$(ninja -t commands src/kosmickrisp/vulkan/libvulkan_kosmickrisp.dylib | tail -1 | tr ' ' '\n' | grep -E '^src/.*\.a$')
+ld -r -platform_version macos 26.0 "$(xcrun --show-sdk-version)" -arch arm64 -force_load $inputs -o "$b/kk-combined.o"
+printf '%s\n' _vk_icdGetInstanceProcAddr _vk_icdNegotiateLoaderICDInterfaceVersion >"$b/exports"
+nmedit -s "$b/exports" "$b/kk-combined.o"
+nm -mu "$b/kk-combined.o" | awk '/weak external _(vk|kk|wsi)_/{print "-U " $NF}' >"$b/weak.rsp"
+clang -O2 -I"$b/mesa-26.3.3/include" -c "$ROOT/scripts/dispatch.c" -o "$b/static.o"
+libtool -static -o "$out/libFlintICD.a" "$b/static.o" "$b/kk-combined.o"
+clang -O2 -I"$b/mesa-26.3.3/include" -DFLINT_CHECK "$ROOT/scripts/dispatch.c" "$b/kk-combined.o" -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -Wl,@"$b/weak.rsp" -lc++ -lz -o "$b/static-check"
+"$b/static-check"
+cd "$b/lighter"
+export LIGHTER_GPU_LIBS="$out"
+cargo rustc --release --locked -p lighter-cli --bin lighter -- -C link-arg="-Wl,@$b/weak.rsp" -C link-arg=-lz
+unset LIGHTER_SIGN_IDENTITY
+scripts/sign.sh target/release/lighter
+codesign --verify --strict target/release/lighter
+nm target/release/lighter >"$b/symbols"
+grep ' T _vkGetInstanceProcAddr$' "$b/symbols"
+grep ' T _vk_icdGetInstanceProcAddr$' "$b/symbols"
+if grep -E 'MVKPixelFormats|MoltenVK' "$b/symbols";then exit 1;fi
+otool -L target/release/lighter
+target/release/lighter --version

@@ -1,0 +1,2 @@
+FROM fedora@sha256:1f8c03c8f5e54a976e653197ebc6e675b4b990be5bcfb4b05cfc776808b5e7b3
+RUN dnf -y install mesa-vulkan-drivers mesa-dri-drivers mesa-libEGL mesa-libGL vulkan-tools glx-utils gcc libglvnd-devel iproute can-utils vulkan-loader-devel glfw-devel glslang && dnf clean all

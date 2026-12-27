@@ -1,0 +1,9 @@
+.build/
+.cache/
+*.log
+*.deb
+*.tar.*
+__pycache__/
+.DS_Store
+*.auth
+*.spv

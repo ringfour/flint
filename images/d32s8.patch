@@ -1,0 +1,34 @@
+--- a/src/gallium/frontends/dri/dri_screen.c
++++ b/src/gallium/frontends/dri/dri_screen.c
+@@ -347,7 +347,7 @@
+       PIPE_FORMAT_R4G4B4A4_UNORM,
+    };
+    struct dri_config **configs = NULL;
+-   enum pipe_format zs_formats[5];
++   enum pipe_format zs_formats[6];
+    unsigned num_zs_formats = 0;
+    unsigned i;
+    struct pipe_screen *p_screen = screen->base.screen;
+@@ -389,6 +389,10 @@
+       zs_formats[num_zs_formats++] = PIPE_FORMAT_Z32_UNORM;
+    else if (HAS_ZS(Z32_FLOAT))
+       zs_formats[num_zs_formats++] = PIPE_FORMAT_Z32_FLOAT;
++
++   /* XQuartz provides 32 depth bits with 8 stencil bits. */
++   if (HAS_ZS(Z32_FLOAT_S8X24_UINT))
++      zs_formats[num_zs_formats++] = PIPE_FORMAT_Z32_FLOAT_S8X24_UINT;
+ 
+ #undef HAS_ZS
+ 
+--- a/src/mesa/state_tracker/st_manager.c
++++ b/src/mesa/state_tracker/st_manager.c
+@@ -411,6 +411,9 @@
+    case PIPE_FORMAT_Z32_FLOAT:
+       rb->InternalFormat = GL_DEPTH_COMPONENT32F;
+       break;
++   case PIPE_FORMAT_Z32_FLOAT_S8X24_UINT:
++      rb->InternalFormat = GL_DEPTH32F_STENCIL8;
++      break;
+    case PIPE_FORMAT_Z24_UNORM_S8_UINT:
+    case PIPE_FORMAT_S8_UINT_Z24_UNORM:
+       rb->InternalFormat = GL_DEPTH24_STENCIL8_EXT;

@@ -1,0 +1,14 @@
+services:
+  graphics:
+    image: ${PROBE_IMAGE:-flint-smoke:45}
+    devices: ["lighter.sh/gpu=all"]
+    environment:
+      DISPLAY: ${X11_DISPLAY:?start with flint}
+      XAUTHORITY: /run/xquartz.auth
+      VK_DRIVER_FILES: /usr/share/vulkan/icd.d/virtio_icd.aarch64.json
+      MESA_LOADER_DRIVER_OVERRIDE: zink
+      LIBGL_KOPPER_DRI2: "true"
+      MESA_VK_WSI_DEBUG: sw,noshm
+    volumes:
+      - "${X11_AUTH_FILE:?start with flint}:/run/xquartz.auth:ro"
+    command: glxgears

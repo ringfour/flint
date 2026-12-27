@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+source "$ROOT/versions.env"
+cd "$BUILD"
+cmp assets/kernel.version out/kernel.version
+echo "$ROOTFS_SHA  assets/rootfs.ext4" |shasum -a256 -c -
+p=$BUILD/release
+mkdir -p "$p"/{bin/display,share/lighter,licenses}
+cp lighter/target/release/lighter "$ROOT/flint" "$p/bin/"
+cp "$ROOT/display/proxy.py" "$p/bin/display/"
+touch "$p/bin/display/__init__.py"
+cp assets/rootfs.ext4 out/{kernel.config,kernel.version,Image} lighter/entitlements.plist "$p/share/lighter/"
+cp "$ROOT"/{versions.env,LICENSE} lighter/{NOTICE,LICENSE-APACHE,LICENSE-MIT} virgl/COPYING "$p/"
+cp -R lighter/licenses "$p/licenses/lighter"
+cp -R mesa-*/licenses "$p/licenses/mesa"
+cp "$ROOT"/patches/mesa/license.rst "$p/licenses/"
+cp "$ROOT"/patches/mesa/Steamac-MIT.txt "$ROOT"/patches/lighter/GPL-2.0-only.txt "$p/licenses/"
+cd "$p"
+codesign --verify --strict bin/lighter
+codesign -d --entitlements :- bin/lighter | grep -q com.apple.security.hypervisor
+bin/lighter --version
+find bin share licenses -type f -exec shasum -a256 {} + >SHA256SUMS
+shasum -a256 -c SHA256SUMS

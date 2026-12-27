@@ -1,0 +1,32 @@
+#!/bin/bash
+# Test a staged pair without registering a service or selecting a context.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+b=$(cd "${1:?pass the build directory containing release and smoke.tar}" && pwd)
+test -x "$b/release/bin/lighter" && test -f "$b/smoke.tar" || exit 2
+export PATH="$b/release/bin:$PATH"
+LIGHTER_HOME=$(mktemp -d "$b/qualification.XXXXXXXX")
+export LIGHTER_HOME
+unset LIGHTER_GUEST_DIR
+unset DOCKER_CONTEXT
+export DOCKER_HOST=unix://$LIGHTER_HOME/docker.sock
+echo "Isolated home $LIGHTER_HOME"
+cleanup(){
+ if lighter stop && [[ ! -e $LIGHTER_HOME/lighter.pid ]];then
+    cp "$LIGHTER_HOME/machine.log" "$LIGHTER_HOME.log" 2>/dev/null || true
+    rm -rf "${LIGHTER_HOME:?}"
+ fi
+}
+trap cleanup EXIT
+lighter config --cpus 2 --memory 3072 --disk 12 --gpu on --ane off --mps off --video off --metal off --publish localhost
+lighter start
+docker load -i "$b/smoke.tar"
+lighter stop
+lighter start
+ps -p "$(cat "$LIGHTER_HOME/lighter.pid")" -o command=
+uuid(){ otool -l "$1" |awk '/uuid /{print $2}'; }
+id=$(uuid "$b/release/bin/lighter")
+test -n "$id" && test "$id" = "$(uuid "$LIGHTER_HOME/lighter.app/Contents/MacOS/lighter")" || exit 1
+echo "$id"
+tests/smoke
+grep 'Flint ICD static KosmicKrisp' "$LIGHTER_HOME/machine.log"

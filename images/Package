@@ -1,0 +1,10 @@
+ARG STAGE=flint-noble-sw
+FROM ${STAGE} AS package
+RUN set -eux; cd /stage; mkdir -p DEBIAN usr/lib/aarch64-linux-gnu; \
+    ln -s /opt/flint/lib/libGLX_mesa.so.0 usr/lib/aarch64-linux-gnu/libGLX_flint.so.0; \
+    sed -i 's|"libEGL_mesa.so.0"|"/opt/flint/lib/libEGL_mesa.so.0"|' opt/flint/share/glvnd/egl_vendor.d/50_mesa.json; \
+    rm -r opt/flint/include opt/flint/lib/pkgconfig; \
+    printf '%s\n' 'Package: flint-mesa' 'Version: 26.3.3-3' 'Architecture: arm64' 'Maintainer: Flint local build <local@invalid.example>' 'Description: Private Mesa Venus and Zink for ARM64 containers' 'Depends: libglx-mesa0, libegl-mesa0, mesa-vulkan-drivers, libxcb-keysyms1, libvulkan1, libgl1, libegl1' > DEBIAN/control; \
+    SOURCE_DATE_EPOCH=1797811200 dpkg-deb --root-owner-group -Zgzip --build /stage /flint-mesa.deb
+FROM scratch
+COPY --from=package /flint-mesa.deb /

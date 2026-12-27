@@ -1,0 +1,3 @@
+FROM flint-noble-sw
+COPY d32s8.patch /tmp/
+RUN cd /mesa-26.3.3 && git apply /tmp/d32s8.patch && DESTDIR=/stage ninja -j4 -C /build install

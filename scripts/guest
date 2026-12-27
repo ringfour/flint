@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+source "$ROOT/versions.env"
+cd "$BUILD"
+mkdir -p out
+image=flint-kbuild:$KERNEL_VERSION
+sed "s|^FROM debian:bookworm-slim|FROM $DEBIAN|" lighter/guest/kernel/Dockerfile | docker build --platform linux/arm64 -t "$image" -f - lighter/guest/kernel
+docker run --rm --platform linux/arm64 --entrypoint bash -v "$ROOT/scripts/kernel:/kernel:ro" -v "$CACHE/linux-$KERNEL_VERSION.tar.xz:/src/linux.tar.xz:ro" -v "$BUILD/out:/out" -e KERNEL_VERSION="$KERNEL_VERSION" -e KERNEL_SHA="$KERNEL_SHA" -e JOBS="${JOBS:-6}" "$image" /kernel
+cmp out/kernel.version assets/kernel.version

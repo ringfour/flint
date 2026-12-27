@@ -1,0 +1,30 @@
+--- a/guest/kernel/lighter.config
++++ b/guest/kernel/lighter.config
+@@ -591,10 +591,24 @@
+ CONFIG_PSI=y
+ # CONFIG_PSI_DEFAULT_DISABLED is not set
+ 
+-# The arm64 defconfig builds in CAN bus (with its statistics timer, once a
+-# second on an idle guest); nothing in a Docker guest has a CAN interface.
+-# CONFIG_CAN is not set
++# SocketCAN and USB adapters, built in because the guest has no modules.
++CONFIG_CAN=y
++CONFIG_CAN_RAW=y
++CONFIG_CAN_BCM=y
++CONFIG_CAN_GW=y
++CONFIG_CAN_ISOTP=y
++CONFIG_CAN_J1939=y
++CONFIG_CAN_DEV=y
++CONFIG_CAN_VCAN=y
++CONFIG_CAN_VXCAN=y
++CONFIG_CAN_NETLINK=y
++CONFIG_CAN_CALC_BITTIMING=y
++CONFIG_CAN_GS_USB=y
++CONFIG_CAN_SLCAN=y
++CONFIG_CAN_PEAK_USB=y
++CONFIG_CAN_KVASER_USB=y
+ 
++
+ # --- USB, over USB/IP (0.11.0) --------------------------------------------
+ # A USB device on the Mac reaches the guest through USB/IP: the VMM serves
+ # the device on a vsock stream and vhci-hcd, USB/IP's virtual host

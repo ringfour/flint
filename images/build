@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+source ../versions.env
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+curl -fsSL "https://archive.mesa3d.org/mesa-$MESA_VERSION.tar.xz" -o "$tmp/mesa.tar.xz"
+echo "$MESA_SHA  $tmp/mesa.tar.xz"|shasum -a256 -c -
+build(){ docker build --platform linux/arm64 "$@"; }
+build -f - -t flint-noble-sw "$tmp" <Noble
+build -f Patched -t flint-noble-glx .
+build --build-arg STAGE=flint-noble-glx -f Package -t flint-package .
+for version in 26.04 24.04; do
+ case "$version" in
+  24.04) digest=541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09; mesa=25.2.8-0ubuntu0.24.04.5;;
+  26.04) digest=a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd; mesa=26.2.4-1ubuntu1~26.04.1;;
+ esac
+ build --build-arg BASE=ubuntu@sha256:$digest --build-arg MESA="$mesa" -t flint-distro:"$version" .
+ build --build-arg BASE=flint-distro:"$version" -t flint:"$version" -f Compat .
+done

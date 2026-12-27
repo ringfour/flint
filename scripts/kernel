@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+cd /build
+test ! -e "linux-$KERNEL_VERSION"
+echo "$KERNEL_SHA  /src/linux.tar.xz" | sha256sum -c -
+tar xf /src/linux.tar.xz
+cd "linux-$KERNEL_VERSION"
+for p in /patches/*.patch; do
+    echo "$p"
+    patch -p1 --batch --forward --fuzz=0 <"$p"
+done
+export ARCH=arm64
+make defconfig
+scripts/kconfig/merge_config.sh -m -O . .config /config/lighter.config
+make olddefconfig
+cp .config /out/kernel.config
+grep -qx '# CONFIG_MODULES is not set' .config
+for key in $(sed -n '/^required=(/,/^)/s/^[[:space:]]*CONFIG_/CONFIG_/p' /usr/local/bin/build-kernel) $(sed -n 's/^\(CONFIG_CAN[^=]*\|CONFIG_USBIP[^=]*\|CONFIG_USB_SERIAL[^=]*\|CONFIG_USB_ACM\)=y$/\1/p' /config/lighter.config); do
+ grep -qx "$key=y" .config || { echo "Missing $key"; exit 1; }
+done
+grep '^CONFIG_CAN' .config
+make LOCALVERSION= -j"${JOBS:-6}" Image
+cp arch/arm64/boot/Image /out/Image
+echo "$KERNEL_VERSION" >/out/kernel.version

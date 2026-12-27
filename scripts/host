@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+: "${BUILD:?}"
+b=$BUILD
+src=$b/mesa-26.3.3
+export MACOSX_DEPLOYMENT_TARGET=26.0 SDKROOT="$(xcrun --show-sdk-path)"
+export PATH="$b/clc/bin:$PATH"
+LLVM_CONFIG=$(command -v llvm-config)
+export LLVM_CONFIG
+mkdir -p "$b/lib" "$b/pc"
+cat >"$b/pc/vulkan.pc" <<PC
+Name: vulkan
+Description: Mesa Vulkan headers for static Flint dispatch
+Version: 1.4.0
+Cflags: -I$src/include
+PC
+(
+ cd "$b/virgl"
+ ln -sfn include/vulkan subprojects/venus-protocol-1.1.3/venus-protocol
+ PKG_CONFIG_LIBDIR="$b/pc" PKG_CONFIG_PATH= meson setup build --wrap-mode=nodownload --buildtype=release -Dvrend=false -Dvenus=true -Drender-server-mode=thread -Drender-server-worker=thread -Dvulkan-dload=false -Ddefault_library=static -Dtests=false
+ ninja -C build -j4
+ cp build/src/{libvirglrenderer,libvirgl,mesa/libmesa}.a "$b/lib/"
+)
+common=(--wrap-mode=nodownload --buildtype=release -Db_ndebug=true -Dgallium-drivers= -Dopengl=false -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dzstd=disabled -Dprecomp-compiler=enabled)
+meson setup "$b/compiler" "$src" "${common[@]}" --prefix="$b/clc" -Dplatforms= -Dvulkan-drivers= -Dllvm=enabled -Dshared-llvm=enabled -Dmesa-clc=enabled -Dinstall-mesa-clc=true -Dinstall-precomp-compiler=true
+ninja -C "$b/compiler" -j4 install
+meson setup "$b/kk" "$src" "${common[@]}" -Dplatforms=macos -Dvulkan-drivers=kosmickrisp -Dexpat=disabled -Dllvm=disabled -Dspirv-tools=disabled -Dmesa-clc=system --prefer-static
+ninja -C "$b/kk" -j4
+exec "$ROOT/scripts/link"
